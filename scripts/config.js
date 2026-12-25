@@ -1136,7 +1136,12 @@ export function initConfig() {
       const hudActor = ui.ARGON?._actor;
       if (hudActor && item?.parent === hudActor) ui.ARGON.components.portrait?.refresh();
     };
-    Hooks.on("updateItem", refreshPortrait);
+    Hooks.on("updateItem", (item, changes) => {
+      refreshPortrait(item);
+      // A new subclass tier unlocks features the panels were built without
+      const tierChanged = foundry.utils.hasProperty(changes, "system.featureState");
+      if (tierChanged && item.parent && item.parent === ui.ARGON?._actor) ui.ARGON.refresh();
+    });
     for (const hook of ["createActiveEffect", "updateActiveEffect", "deleteActiveEffect"]) {
       Hooks.on(hook, (effect) => refreshPortrait(effect.parent));
     }

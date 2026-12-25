@@ -6,15 +6,27 @@ A Foundry VTT module that enhances the combat HUD for the Daggerheart system usi
 theripper93's ARGON Core HUD is required. Shout out for the hard work ripper.  
 https://github.com/theripper93/enhancedcombathud  
 
-This is developed for the Foundryborne version of Daggerheart on FoundryVTT targeting V13.  
+This is developed for the Foundryborne version of Daggerheart on FoundryVTT targeting Foundry V14.  
 https://foundryborne.online/
 
 Warning: I smashed this together with very little javascript experience and some AI help.
+
+## Requirements
+
+- Foundry VTT 14
+- Argon - Combat HUD (CORE) 6.0.0 or later
+- Daggerheart (Foundryborne) 2.13.6 or later
+
+On Foundry V13, stay on version 1.1.5.
 
 ## Features
 
 - Improved combat interface for Daggerheart.
 - Quick access to character actions and stats.
+- Inventory, domain cards, and class, subclass, heritage and other features, with locked subclass features hidden.
+- Trait rolls, adversary attacks and reaction rolls, companion attacks and rests.
+- Tooltips with cost, range, recovery, recall cost and resources.
+- Works with items pinned to Argon's bar.
 
 ## Folder Structure
 
