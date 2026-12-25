@@ -5,6 +5,7 @@ import {
   rollCompanionAttack,
   dlog,
   hasActions,
+  makeItemAction,
   formatCost,
   makeCategory,
   pushStatBlock,
@@ -147,7 +148,7 @@ export function initConfig() {
             [
               {
                 label: key.charAt(0).toUpperCase() + key.slice(1),
-                onClick: () => rollCharacterTrait(this.actor, key),
+                onClick: (event) => rollCharacterTrait(this.actor, key, event),
               },
               { label: val.value.toString() },
             ],
@@ -224,7 +225,7 @@ export function initConfig() {
 
       _onReactionRoll(e) {
         e?.preventDefault();
-        rollAdversaryReaction(this.actor);
+        rollAdversaryReaction(this.actor, e);
       }
       _onCompanionAttackRoll(e) {
         e?.preventDefault();
@@ -254,15 +255,7 @@ export function initConfig() {
           const evasion = system.evasion ?? 0;
           const hope = system.resources?.hope;
           const stress = system.resources?.stress;
-          const armor = actor.items
-            .filter((i) => i.type === "armor" && i.system.equipped)
-            .reduce(
-              (acc, i) => ({
-                value: acc.value + (i.system.marks?.value || 0),
-                max: acc.max + (i.system.baseScore || 0),
-              }),
-              { value: 0, max: 0 }
-            );
+          const armor = system.armorScore;
 
           if (hp) pushStatBlock(statBlocks, "enhancedcombathud-daggerheart.hud.portrait.hp", "hp", hp.value, hp.max);
           if (hope) pushStatBlock(statBlocks, "enhancedcombathud-daggerheart.hud.portrait.hope", "hope", hope.value, hope.max);
@@ -455,9 +448,18 @@ export function initConfig() {
 
   // Category buttons
     class DaggerheartActionButton extends ItemButton {
-      constructor({ item, action }) {
-        super({ item });
-        this.action = action;
+      // Argon also creates these itself for pinned items, passing only the item.
+      constructor({ item, action = null, ...options }) {
+        super({ item, ...options });
+        this._action = action ?? makeItemAction(item);
+      }
+      // The system rebuilds action objects whenever the item updates, so look up the current one.
+      get action() {
+        const id = this._action._id;
+        if (!id) return this._action;
+        const system = this.item?.system;
+        if (system?.attack?._id === id) return system.attack;
+        return system?.actions?.get?.(id) ?? this._action;
       }
       get label() {
         const itemName = this.item.name;
@@ -481,7 +483,7 @@ export function initConfig() {
             let rawDescription = this.action?.description || this.action?.system?.description || this.item?.system?.description || "";
             let description = "";
             try {
-              description = rawDescription ? await TextEditor.enrichHTML(rawDescription, { async: true, relativeTo: this.item }) : "";
+              description = rawDescription ? await foundry.applications.ux.TextEditor.implementation.enrichHTML(rawDescription, { async: true, relativeTo: this.item }) : "";
             } catch (e) {
               description = rawDescription || "";
             }
@@ -507,8 +509,9 @@ export function initConfig() {
           }
         }
 
-        if (this.item && typeof this.item.use === "function") this.item.use(event);
-        else ui.notifications.warn(`Action for '${this.label}' is not usable.`);
+        if (typeof this.action.use === "function") return this.action.use(event);
+        if (typeof this.item?.use === "function") return this.item.use(event);
+        ui.notifications.warn(`Action for '${this.label}' is not usable.`);
       }
       get hasTooltip() {
         return true;
@@ -523,6 +526,8 @@ export function initConfig() {
           let description = "";
           // Use item.system.type for domain cards; otherwise show item.type
           const subtitle = this.item.type === 'domainCard' ? (this.item?.system?.type || this.item.type) : (this.item.type || "");
+          // Argon's tooltip template: `details` are label/value pairs, `properties` are badges
+          const details = [];
           const properties = [];
 
           // Read tooltip display settings
@@ -532,11 +537,8 @@ export function initConfig() {
           const showResourcesSetting = game.settings.get(MODULE_ID, 'showTooltipResources');
           const showDomainMeta = game.settings.get(MODULE_ID, 'showDomainMetadata');
 
-          // Header icon (prefer item.resource.icon when available)
-          const icon = this.action?.img || this.item?.system?.resource?.icon || this.item?.img || "";
-
-          // Debug: show tooltip candidates (icon must be computed first)
-          dlog('getTooltipData candidates', { title, rawDescriptionCandidate, subtitle, showCost, showRecall, showRecovery, showResourcesSetting, showDomainMeta, icon });
+          // Debug: show tooltip candidates
+          dlog('getTooltipData candidates', { title, rawDescriptionCandidate, subtitle, showCost, showRecall, showRecovery, showResourcesSetting, showDomainMeta });
 
           // Resolve the action or item cost (array or object)
           try {
@@ -620,12 +622,12 @@ export function initConfig() {
             try {
               const matched = typeof matchedAction !== 'undefined' ? matchedAction : null;
               const rawDescription = (matched && (matched.description || matched.system?.description)) || rawDescriptionCandidate;
-              description = rawDescription ? await TextEditor.enrichHTML(rawDescription, { async: true, relativeTo: this.item }) : "";
+              description = rawDescription ? await foundry.applications.ux.TextEditor.implementation.enrichHTML(rawDescription, { async: true, relativeTo: this.item }) : "";
               try { const dbg = (typeof window !== 'undefined' && window.__ECH_DEBUG) || (game?.settings ? game.settings.get(MODULE_ID, 'debug') : false); if (dbg) console.info('ECH Tooltip Debug: enriched description length', { len: (description||"").length }); } catch(e){}
             } catch (e) {
               // If enrichment fails, fall back to the candidate
               try {
-                description = rawDescriptionCandidate ? await TextEditor.enrichHTML(rawDescriptionCandidate, { async: true, relativeTo: this.item }) : "";
+                description = rawDescriptionCandidate ? await foundry.applications.ux.TextEditor.implementation.enrichHTML(rawDescriptionCandidate, { async: true, relativeTo: this.item }) : "";
               } catch (ee) {
                 description = "";
               }
@@ -638,26 +640,13 @@ export function initConfig() {
             } catch (e) {
               /* ignore */
             }
-            if (costText && showCost) properties.push({ label: game.i18n.localize("enhancedcombathud-daggerheart.hud.tooltip.cost") + ": " + costText, primary: true });
+            if (costText && showCost) properties.push({ label: costText, isPrimary: true });
 
-            // If this is a domain card, also show the recallCost (if present) as a
-            // separate labeled property so users see both costs when available.
-            try {
-              if (this.item?.type === 'domainCard') {
-                const recallDefined = this.item?.system && (this.item.system.recallCost !== undefined && this.item.system.recallCost !== null);
-                if (recallDefined) {
-                  const recallRaw = [{ value: this.item.system.recallCost, key: 'recall', keyIsID: false }];
-                  const recallText = typeof formatCost === 'function' ? formatCost(recallRaw, this.item) : String(this.item.system.recallCost);
-                  if (recallText && showRecall) properties.push({ label: game.i18n.localize("enhancedcombathud-daggerheart.hud.tooltip.recallCost") + ": " + recallText, secondary: true });
-                } else if (this.item?.system?.resource && this.item.system.resource?.value !== undefined) {
-                  const resRaw = [{ value: this.item.system.resource.value, key: this.item.system.resource.type ?? 'resource', keyIsID: false }];
-                  const resText = typeof formatCost === 'function' ? formatCost(resRaw, this.item) : String(this.item.system.resource.value);
-                  if (resText && showRecall) properties.push({ label: game.i18n.localize("enhancedcombathud-daggerheart.hud.tooltip.recallCost") + ": " + resText, secondary: true });
-                }
-              }
-                } catch (e) {
-                  // ignore recall formatting errors
-                }
+            // Domain cards also show their recall cost
+            const recallCost = this.item?.type === 'domainCard' ? this.item.system?.recallCost : null;
+            if (showRecall && recallCost !== undefined && recallCost !== null) {
+              details.push({ label: 'enhancedcombathud-daggerheart.hud.tooltip.recallCost', value: recallCost });
+            }
               // Add domain metadata (domain, level) when present
               try {
                 if (this.item?.type === 'domainCard') {
@@ -670,9 +659,9 @@ export function initConfig() {
                           .map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
                           .join(' ')
                       : domain;
-                    if (showDomainMeta) properties.push({ label: `${game.i18n.localize('enhancedcombathud-daggerheart.hud.tooltip.domain')}: ${domainLabel}`, secondary: true });
+                    if (showDomainMeta) details.push({ label: 'enhancedcombathud-daggerheart.hud.tooltip.domain', value: domainLabel });
                   }
-                  if (level !== undefined && level !== null && showDomainMeta) properties.push({ label: `${game.i18n.localize('enhancedcombathud-daggerheart.hud.tooltip.level')}: ${level}`, secondary: true });
+                  if (level !== undefined && level !== null && showDomainMeta) details.push({ label: 'enhancedcombathud-daggerheart.hud.tooltip.level', value: level });
                 }
                   } catch (e) {
                     // ignore
@@ -683,7 +672,7 @@ export function initConfig() {
 
           // Recovery (from action.uses.recovery or item.system.resource.recovery)
           let recovery = this.action?.uses?.recovery ?? this.action?.recovery ?? this.item?.system?.resource?.recovery ?? null;
-          if (recovery !== null && recovery !== undefined) {
+          if (recovery) {
             // Map recovery tokens to localized labels
             try {
               if (typeof recovery === 'string') {
@@ -694,25 +683,14 @@ export function initConfig() {
             } catch (e) {
               // ignore localization lookup failures
             }
-            if (showRecovery) properties.push({ label: game.i18n.localize("enhancedcombathud-daggerheart.hud.tooltip.recovery") + ": " + recovery, secondary: true });
+            if (showRecovery) details.push({ label: 'enhancedcombathud-daggerheart.hud.tooltip.recovery', value: recovery });
           }
 
-          // Resources: normalize object/array into a list of strings
-          let resourcesList = [];
-          // Daggerheart often stores resources under item.system.resource (singular) or action.system.resources
-          const rawResources = this.action?.resources ?? this.action?.system?.resources ?? this.item?.system?.resources ?? this.item?.system?.resource ?? null;
-          try {
-            if (Array.isArray(rawResources)) {
-              resourcesList = rawResources.map((r) => (typeof r === 'string' ? r : (r.name ?? JSON.stringify(r))));
-            } else if (rawResources && typeof rawResources === 'object') {
-              // If map-like, build readable entries
-              resourcesList = Object.entries(rawResources).map(([k, v]) => {
-                if (v && typeof v === 'object') return `${k}: ${v.value ?? v.amount ?? v.max ?? v}`;
-                return `${k}: ${v}`;
-              });
-            }
-          } catch (e) {
-            console.warn('enhancedcombathud-daggerheart: failed to parse resources for tooltip', e);
+          // The item's own resource (uses, tokens, etc.)
+          const resource = this.item?.system?.resource;
+          if (showResourcesSetting && resource && Number.isNumeric(resource.value)) {
+            const value = Number.isNumeric(resource.max) ? `${resource.value} / ${resource.max}` : resource.value;
+            details.push({ label: 'enhancedcombathud-daggerheart.hud.tooltip.resources', value });
           }
 
           // Range: prefer action-level, matched action, then item-level fields.
@@ -744,7 +722,7 @@ export function initConfig() {
                 if (game.i18n.has && game.i18n.has(shortKey)) rangeLabel = game.i18n.localize(shortKey);
                 else if (game.i18n.has && game.i18n.has(nameKey)) rangeLabel = game.i18n.localize(nameKey);
               } catch (e) {}
-              properties.push({ label: game.i18n.localize('enhancedcombathud-daggerheart.hud.tooltip.range') + ": " + rangeLabel, secondary: true });
+              details.push({ label: 'enhancedcombathud-daggerheart.hud.tooltip.range', value: rangeLabel });
             }
             } catch (e) {
               // ignore range errors
@@ -756,7 +734,14 @@ export function initConfig() {
           } catch (e) {
             // ignore
           }
-          return { title, description, subtitle, properties, resources: showResourcesSetting ? resourcesList : [], icon, footerText: "" };
+          return {
+            title,
+            description,
+            subtitle,
+            details,
+            propertiesLabel: "enhancedcombathud-daggerheart.hud.tooltip.cost",
+            properties,
+          };
         } catch (err) {
           console.warn("enhancedcombathud-daggerheart: tooltip build failed", err);
           return null;
@@ -934,6 +919,9 @@ export function initConfig() {
           // Subclass items will be added directly; the category panel sorts by featureType.
 
           for (const item of actor.items) {
+            // Skips subclass features the character hasn't unlocked yet
+            if (!actor.system.isItemAvailable(item)) continue;
+
             let categoryKey = "feature";
             switch (item.type) {
               case "weapon":
@@ -956,10 +944,9 @@ export function initConfig() {
                 categoryKey = "heritage";
                 break;
               case "feature":
-                const origin = item.system.originItemType;
-                if (origin === "ancestry" || origin === "community")
-                  categoryKey = "heritage";
-                else categoryKey = origin && categories[origin] ? origin : "feature";
+                const origin = item.system.granter?.type;
+                if (origin === "ancestry" || origin === "community") categoryKey = "heritage";
+                else if (origin === "class" || origin === "subclass") categoryKey = origin;
                 break;
             }
 
@@ -977,97 +964,11 @@ export function initConfig() {
               }
 
               if (categories[categoryKey]) {
-              // If this is a subclass item, use the actor's active subclass.featureState and the subclass feature mapping
-              let resolvedFeatureType = null;
-              if (categoryKey === 'subclass') {
-                try {
-                  // Determine currently active subclass (class or multiclass).
-                  // The system may store an embedded subclass object on actor.system.class.subclass
-                  // or the subclass may exist as an Item inside actor.items (common in exported actors).
-                  let activeSubclass = (actor.system.class?.subclass) || (actor.system.multiclass?.subclass) || null;
-                  if (!activeSubclass) {
-                    // Fallback: try to find a subclass item on the actor itself.
-                    try {
-                      const candidate = (actor.items || []).find(i => i?.type === 'subclass' && (Array.isArray(i.system?.features) || i.system?.featureState !== undefined));
-                      if (candidate) activeSubclass = candidate;
-                    } catch (e) {
-                      /* ignore scanning errors */
-                    }
-                  }
-                  if (!activeSubclass) continue;
-
-                  // Normalize subclassState: boolean true => 2 (foundation + specialization)
-                  const rawState = activeSubclass.system?.featureState;
-                  const subclassState = rawState === true || rawState === 'true' ? 2 : Number(rawState) || 0;
-
-                  // Build features lookup and try to resolve this item's declared feature type
-                  const features = Array.isArray(activeSubclass.system?.features) ? activeSubclass.system.features : [];
-                  const matches = features.find((f) => {
-                    if (!f || !f.item) return false;
-                    const ref = f.item;
-                    // ref may be a string like 'Actor.x.Item.<id>' or an object with a uuid property
-                    if (typeof ref === 'string') {
-                      if (ref === item.uuid || ref === item._id) return true;
-                      if (ref.endsWith(`.Item.${item._id}`)) return true;
-                    } else if (typeof ref === 'object' && ref.uuid) {
-                      if (ref.uuid === item.uuid) return true;
-                      if (String(ref.uuid).endsWith(`.Item.${item._id}`)) return true;
-                    }
-                    return false;
-                  });
-
-                  let featureType = matches?.type ?? null;
-
-                  // Allowed types are cumulative: foundation always; specialization if state>=2; mastery if state>=3
-                  const allowed = new Set(['foundation']);
-                  if (subclassState >= 2) allowed.add('specialization');
-                  if (subclassState >= 3) allowed.add('mastery');
-
-                  // If we couldn't find a mapping in the subclass.features array, some data
-                  // exports store the feature type on the item itself (system.identifier).
-                  if (!featureType) {
-                    try {
-                      const id = item.system?.identifier ?? item.system?.identifier ?? item.identifier ?? null;
-                      if (id && typeof id === 'string') {
-                        const normalized = id.toLowerCase();
-                        if (['foundation', 'specialization', 'mastery'].includes(normalized)) featureType = normalized;
-                      }
-                    } catch (e) {
-                      // ignore
-                    }
-                  }
-
-                  if (featureType) {
-                    // If the featureType is known but not allowed by the current subclassState, skip it
-                    if (!allowed.has(featureType)) continue;
-                    resolvedFeatureType = featureType;
-                  } else {
-                    // Heuristic fallback: if the item name suggests mastery and state is too low, skip it
-                    const lower = (item.name || '').toLowerCase();
-                    if ((lower.includes('master') || lower.includes('mastery')) && subclassState < 3) continue;
-
-                    // If subclassState < 2 we only include foundation-level items by default
-                    if (subclassState < 2) resolvedFeatureType = 'foundation';
-
-                    // Final safety: default to foundation if we still don't have a resolved type
-                    if (!resolvedFeatureType) resolvedFeatureType = 'foundation';
-                  }
-                } catch (e) {
-                  dlog('debug', 'subclass display filter error', e, item && item.name);
-                  continue;
-                }
-              }
               let itemActions = [];
 
               // Domain cards: single button, use vs passive decided by presence of actions
               if (item.type === "domainCard") {
-                const action = {
-                  name: item.name,
-                  img: item.img,
-                  actionType: hasActions(item.system.actions) ? "use" : "passive",
-                  execute: () => {}, // actual fan-out happens in item.use()
-                };
-                itemActions.push(action);
+                itemActions.push(makeItemAction(item)); // actual fan-out happens in item.use()
               } else {
                 if (item.system.attack) itemActions.push(item.system.attack);
                 if (item.system.actions instanceof Map && item.system.actions.size > 0) {
@@ -1077,13 +978,12 @@ export function initConfig() {
                 }
               }
 
-              if (categoryKey === 'subclass') {
-                // resolvedFeatureType was set during the subclass filter; pass it through so
-                // the panel's sort function can order foundation/specialization/mastery.
-                addButtonsToCategory(categories, 'subclass', item, itemActions, { featureType: resolvedFeatureType });
-              } else {
-                addButtonsToCategory(categories, categoryKey, item, itemActions);
-              }
+              // For subclass features, the granter's identifier (foundation/specialization/mastery)
+              // lets the category panel order them.
+              const meta = categoryKey === 'subclass'
+                ? { featureType: item.system.granter?.identifier || 'foundation' }
+                : undefined;
+              addButtonsToCategory(categories, categoryKey, item, itemActions, meta);
             }
           }
 
@@ -1131,7 +1031,8 @@ export function initConfig() {
               name: attackData.name || "Attack",
               img: attackData.img || "icons/svg/sword.svg",
               type: attackData.type || "attack",
-              system: { actions: { [attackData._id]: attackData } },
+              // Read through to the actor so the button always sees the current attack
+              system: { get attack() { return actor.system.attack; } },
               parent: actor,
               // Provide a use() method that delegates to the attack data's use if present,
               // otherwise call actor.diceRoll with the attack payload so the system handles the roll.
@@ -1214,46 +1115,6 @@ export function initConfig() {
       get classes() {
         return ["daggerheart-tooltip", ...super.classes];
       }
-
-      async getTooltipContent(data) {
-        if (!data) return null;
-        const title = data.title || "";
-        const description = data.description || "";
-        const subtitle = data.subtitle ? `<div class=\"subtitle\">${data.subtitle}</div>` : "";
-        const props = data.properties || [];
-        const resources = data.resources || [];
-        const icon = data.icon || "";
-
-        const propHtml = props
-          .map((p) => `<div class=\"ech-tooltip-prop ${p.primary ? 'primary' : 'secondary'}\">${p.label}</div>`)
-          .join("");
-
-        const resourcesHtml = resources.length
-          ? `<div class=\"ech-tooltip-resources\"><strong>${game.i18n.localize('enhancedcombathud-daggerheart.hud.tooltip.resources')}: </strong>${resources.join(', ')}</div>`
-          : "";
-
-        const iconHtml = icon ? `<img class=\"ech-tooltip-icon\" src=\"${icon}\" alt=\"icon\" />` : "";
-
-        return `
-          <section class=\"card-header description collapsible daggerheart-tooltip-card\">
-            <header class=\"summary\">
-              ${iconHtml}
-              <div class=\"name-stacked border\">
-                <div class=\"name\">${title}</div>
-                ${subtitle}
-              </div>
-              <i class=\"fas fa-chevron-down fa-fw\"></i>
-            </header>
-            <section class=\"details collapsible-content card-content\">
-              <div class=\"wrapper\">
-                <div class=\"description\">${description}</div>
-                <div class=\"properties\">${propHtml}</div>
-                ${resourcesHtml}
-              </div>
-            </section>
-          </section>
-        `;
-      }
     }
 
     const enableMacroPanel = game.settings.get(MODULE_ID, "macroPanel");
@@ -1270,144 +1131,14 @@ export function initConfig() {
     CoreHUD.defineMovementHud(null);
     CoreHUD.defineButtonHud(DaggerheartButtonHud);
 
-  // Delegate measured-template-button clicks so tooltip buttons trigger a template preview.
-  // Uses CONFIG.ux.TemplateManager.createPreview if available, otherwise falls back to
-  // calling Foundry's canvas.templates._createPreview. This keeps tooltip markup simple
-  // while ensuring clicks work even when the enricher attachment step wasn't run.
-  document.body.addEventListener("click", async (event) => {
-    try {
-      // Fast path: only handle clicks originating from our measured-template buttons
-      const btn = event.target.closest && event.target.closest('.measured-template-button');
-      if (!btn) return;
-
-      // Temp debug: log arrival of clicks on measured-template buttons
-      try {
-        const t = btn.dataset?.type ?? null;
-        const r = btn.dataset?.range ?? null;
-        console.info('ECH: measured-template click', { type: t, range: r, insideTooltip: !!btn.closest('.daggerheart-tooltip') });
-        dlog('template', 'measured-template click', { type: t, range: r });
-      } catch (e) {
-        console.info('ECH: measured-template click (log failed)', e);
-      }
-
-  // Restrict to buttons inside Argon tooltip section
-  if (!btn.closest('.daggerheart-tooltip')) return;
-
-  // Only respond to primary button clicks
-  if (event.button && event.button !== 0) return;
-
-      const type = btn.dataset.type;
-      const range = btn.dataset.range;
-      if (!type || !range) return;
-
-      // Map 'inFront'/'emanation' semantics used by Daggerheart -> Foundry template types
-      const usedType = type === 'inFront' ? 'cone' : type === 'emanation' ? 'circle' : type;
-
-      let angle;
-      if (usedType === 'cone') angle = CONFIG?.MeasuredTemplate?.defaults?.angle ?? 60;
-      else if (type === 'inFront') angle = 180;
-
-      // Determine distance using Daggerheart settings when available; fallback to 5
-      let baseDistance = 5;
-      try {
-        const vr = game.settings.get(CONFIG.DH.id, CONFIG.DH.SETTINGS.gameSettings.variantRules);
-        baseDistance = vr?.rangeMeasurement?.[range] ?? baseDistance;
-      } catch (e) {
-        // ignore and keep fallback
-      }
-
-      const distance = type === 'emanation' ? baseDistance + 2.5 : baseDistance;
-
-      const { width: sceneW = 0, height: sceneH = 0 } = game.canvas?.scene?.dimensions ?? {};
-      const data = {
-        x: sceneW / 2,
-        y: sceneH / 2,
-        t: usedType,
-        distance,
-        width: usedType === 'ray' ? 5 : undefined,
-        angle
-      };
-
-      // Defer creating a preview so the system's own click handler can run first.
-      // If the system created a preview, we do nothing. If not, we create one.
-    setTimeout(async () => {
-        try {
-      console.info('ECH: deferred preview check starting', { time: Date.now() });
-      dlog('template', 'deferred preview check starting');
-      let previewActive = false;
-          try {
-            // Prefer an explicit API if available
-            if (CONFIG?.ux?.TemplateManager && typeof CONFIG.ux.TemplateManager.isPreviewActive === 'function') {
-              previewActive = !!CONFIG.ux.TemplateManager.isPreviewActive();
-            } else if (CONFIG?.ux?.TemplateManager && CONFIG.ux.TemplateManager.preview) {
-              // Some TemplateManager implementations expose a `preview` property when active
-              previewActive = !!CONFIG.ux.TemplateManager.preview;
-            } else if (game.canvas && game.canvas.templates) {
-              // Foundry's canvas.templates.preview is commonly set when a preview exists
-              previewActive = !!game.canvas.templates.preview;
-            }
-          } catch (e) {
-            previewActive = false;
-          }
-
-          if (previewActive) {
-            // Do a secondary visual check: some TemplateManager implementations
-            // set a preview object truthy but don't actually render it. If no DOM
-            // preview appears within a short window, we should create our own.
-            const hasVisiblePreview = () => {
-              try {
-                // Look for common preview DOM nodes under the canvas board
-                const board = document.getElementById('board');
-                if (!board) return false;
-                return !!board.querySelector('.measured-template, .template, .template-preview, svg .measured-template');
-              } catch (e) {
-                return false;
-              }
-            };
-
-            if (hasVisiblePreview()) {
-              console.info('ECH: preview already active and visible, skipping createPreview', { previewActive });
-              dlog('template', 'skip createPreview: preview already active and visible', { previewActive });
-              return;
-            }
-
-            // Wait a short moment to allow any async render to appear, then re-check.
-            await (new Promise((res) => setTimeout(res, 60)));
-            if (hasVisiblePreview()) {
-              console.info('ECH: preview became visible after short wait, skipping createPreview');
-              dlog('template', 'skip createPreview: preview became visible after short wait');
-              return;
-            }
-
-            console.info('ECH: preview reported active but no visible preview found; proceeding to create one', { previewActive });
-            dlog('template', 'reported previewActive but no visible preview, creating fallback');
-            // fall through to create our own preview
-          }
-
-          // We're about to create our own preview; consume the click default now to avoid
-          // any other click-side effects (links, form controls) after the delay.
-          try { event.preventDefault(); } catch (e) {}
-
-          // Prefer system's TemplateManager if present (keeps existing UX behavior), else use Foundry preview
-          if (CONFIG?.ux?.TemplateManager && typeof CONFIG.ux.TemplateManager.createPreview === 'function') {
-            console.info('ECH: creating preview via CONFIG.ux.TemplateManager.createPreview', { data });
-            dlog('template', 'creating preview via TemplateManager', data);
-            CONFIG.ux.TemplateManager.createPreview(data);
-          } else if (game.canvas && game.canvas.templates && typeof game.canvas.templates._createPreview === 'function') {
-            console.info('ECH: creating preview via game.canvas.templates._createPreview', { data });
-            dlog('template', 'creating preview via Foundry _createPreview', data);
-            await game.canvas.templates._createPreview(data, { renderSheet: false });
-          } else {
-            console.info('ECH: no preview API available');
-            ui.notifications.warn(game.i18n.localize('enhancedcombathud-daggerheart.hud.tooltip.noScene'));
-          }
-        } catch (err) {
-          dlog('template', 'deferred createPreview failed', err);
-        }
-      }, 50);
-    } catch (err) {
-      console.warn('enhancedcombathud-daggerheart: measured-template click handler failed', err);
+    // Armor slots and equipped gear change items (or effects on items), which Argon's portrait doesn't watch.
+    const refreshPortrait = (item) => {
+      const hudActor = ui.ARGON?._actor;
+      if (hudActor && item?.parent === hudActor) ui.ARGON.components.portrait?.refresh();
+    };
+    Hooks.on("updateItem", refreshPortrait);
+    for (const hook of ["createActiveEffect", "updateActiveEffect", "deleteActiveEffect"]) {
+      Hooks.on(hook, (effect) => refreshPortrait(effect.parent));
     }
-  });
   });
 }
