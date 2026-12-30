@@ -94,6 +94,7 @@
         "adversary": "Adversary",
         "companion": "Companion",
         "character": "Character - Traits",
+        "short": "Traits",
         "trait": "Trait",
         "value": "Value"
       },

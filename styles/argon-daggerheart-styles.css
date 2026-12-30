@@ -16,7 +16,7 @@
   font-style: italic;
 }
 
-.extended-combat-hud .portrait-hud {
+.extended-combat-hud:not(.ech-style-fantasy) .portrait-hud {
   align-items: flex-end;
   display: flex;
   flex-direction: row;
@@ -75,30 +75,30 @@
   display: none;
 }
 
-.extended-combat-hud .portrait-hud .player-buttons {
+.extended-combat-hud:not(.ech-style-fantasy) .portrait-hud .player-buttons {
   right: -110px;
   top: calc(1rem - 70px);
 }
 
-.extended-combat-hud .movement-hud:has(.button-hud-button) {
+.extended-combat-hud:not(.ech-style-fantasy) .movement-hud:has(.button-hud-button) {
   left: 405px;
 }
 
-.extended-combat-hud .movement-hud {
+.extended-combat-hud:not(.ech-style-fantasy) .movement-hud {
   left: 405px;
 }
 
 /* --- Unique Colors Per Stat --- */
 
 /* Style for All Stat Blocks */
-.extended-combat-hud .portrait-hud .portrait-stat-block {
+.extended-combat-hud:not(.ech-style-fantasy) .portrait-hud .portrait-stat-block {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
 /* Damage Thresholds (separate container positioned top-right of portrait) */
-.extended-combat-hud .portrait-hud .dt-stat-blocks {
+.extended-combat-hud:not(.ech-style-fantasy) .portrait-hud .dt-stat-blocks {
   position: absolute;
   right: 8px;
   top: 8px;
@@ -179,4 +179,51 @@
   color: #ff0000; /* FireBrick */
   text-shadow: 0 0 5px #000;
   font-weight: bold;
+}
+
+/* --- Argon's compact style (called "fantasy" in its code) --- */
+
+/* Room for all of a character's stats beside the portrait */
+.extended-combat-hud.ech-style-fantasy .portrait-hud {
+  max-width: 310px;
+}
+
+.extended-combat-hud.ech-style-fantasy .ability-menu .dh-drawer-button {
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 4px 10px;
+  border: none;
+  border-top: 1px solid var(--fx-trim-faint);
+  border-radius: 0;
+  background: transparent;
+  color: var(--fx-text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.2;
+  text-shadow: 0 1px 2px var(--fx-text-shade, black);
+  pointer-events: all;
+}
+
+.extended-combat-hud.ech-style-fantasy .ability-menu .dh-drawer-button:hover {
+  background: var(--fx-well);
+  color: var(--fx-accent-hi);
+}
+
+/* Adversaries and companions have no traits: hide the tab that would open an empty panel */
+.extended-combat-hud.ech-style-fantasy .dh-no-traits .ability-toggle li[data-index="0"],
+.extended-combat-hud.ech-style-fantasy .dh-no-traits .ability-toggle:not(:has(li + li)) {
+  display: none;
+}
+
+/* Argon's button on the token HUD is a div, so Foundry doesn't center its icon like the real buttons around it */
+#token-hud .col.left > div.control-icon:has(> .fa-swords) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#token-hud .col.left > div.control-icon > .fa-swords {
+  margin: 0;
 }

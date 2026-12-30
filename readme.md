@@ -27,6 +27,7 @@ On Foundry V13, stay on version 1.1.5.
 - Trait rolls, adversary attacks and reaction rolls, companion attacks and rests.
 - Tooltips with cost, range, recovery, recall cost and resources.
 - Works with items pinned to Argon's bar.
+- Supports both of Argon's HUD styles, Classic and Compact.
 
 ## Folder Structure
 

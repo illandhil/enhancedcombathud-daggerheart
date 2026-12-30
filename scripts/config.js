@@ -128,12 +128,18 @@ export function initConfig() {
 
   // Traits drawer panel (two-column layout).
     class DaggerheartTraitsPanel extends ARGON.DRAWER.DrawerPanel {
+      get classes() {
+        return this.actor?.type === "character" ? super.classes : [...super.classes, "dh-no-traits"];
+      }
+
       get title() {
         if (this.actor?.type === "adversary") {
           return game.i18n.localize("enhancedcombathud-daggerheart.hud.traits.adversary");
         } else if (this.actor?.type === "companion") {
           return game.i18n.localize("enhancedcombathud-daggerheart.hud.traits.companion");
         }
+        // The compact bar only has room for a short tab
+        if (ui.ARGON.isFantasy) return game.i18n.localize("enhancedcombathud-daggerheart.hud.traits.short");
         return game.i18n.localize("enhancedcombathud-daggerheart.hud.traits.character");
       }
 
@@ -158,7 +164,7 @@ export function initConfig() {
 
         return [
           {
-            title: game.i18n.localize("enhancedcombathud-daggerheart.hud.traits.character"),
+            title: this.title,
             categories: [
               {
                 gridCols: "2fr 1fr",
@@ -243,6 +249,35 @@ export function initConfig() {
 
     // Portrait stats panel.
     class DaggerheartPortraitPanel extends ARGON.PORTRAIT.PortraitPanel {
+      // The token's bars, which Argon's compact style (internally "fantasy") draws next to the portrait.
+      get _tokenBars() {
+        const token = this.token?.document ?? this.token;
+        return ["bar1", "bar2"].map((name) => ({ name, attribute: token?.getBarAttribute?.(name)?.attribute }));
+      }
+
+      // Argon drops the first stat block whose numbers equal a bar's, so Hope 0 / 6 could vanish instead of
+      // Stress 0 / 6. Putting the blocks the bars stand for first makes it drop the right ones.
+      _sortForBars(statBlocks) {
+        const ids = { "resources.hitPoints": "hp", "resources.stress": "stress", "resources.hope": "hope", "resources.armor": "armor" };
+        const order = this._tokenBars.map((bar) => ids[bar.attribute]);
+        const rank = (block) => {
+          const index = order.indexOf(block[0].id);
+          return index === -1 ? order.length : index;
+        };
+        return statBlocks.sort((a, b) => rank(a) - rank(b));
+      }
+
+      // Name the compact bars, and warn when marked HP or Stress is nearly full instead of nearly empty.
+      _decorateBars(el) {
+        for (const { name, attribute } of this._tokenBars) {
+          const bar = el.querySelector(`.ech-resource-bar.ech-${name}`);
+          const resource = attribute && foundry.utils.getProperty(this.actor.system, attribute);
+          if (!bar || !resource) continue;
+          if (resource.label) bar.dataset.tooltip = game.i18n.localize(resource.label);
+          if (resource.isReversed && name === "bar1") bar.classList.toggle("ech-bar-low", resource.value / resource.max >= 2 / 3);
+        }
+      }
+
       async getStatBlocks() {
         const actor = this.actor;
         if (!actor || actor.type === "environment") return [];
@@ -335,7 +370,7 @@ export function initConfig() {
           if (evasion) pushStatBlock(statBlocks, "enhancedcombathud-daggerheart.hud.portrait.evasion", "evasion", evasion);
         }
 
-        return statBlocks;
+        return ui.ARGON.isFantasy ? this._sortForBars(statBlocks) : statBlocks;
       }
 
       // Build a separate set of stat rows containing only Damage Threshold values
@@ -343,7 +378,8 @@ export function initConfig() {
       async getDTStatBlocks() {
         const actor = this.actor;
         const dtBlocks = [];
-        if (!actor || actor.type === 'environment') return dtBlocks;
+        // Companions have no hit points, so no damage thresholds either
+        if (!actor || actor.type === 'environment' || actor.type === 'companion') return dtBlocks;
 
         try {
           const actorLevel = Number(actor.system?.levelData?.level?.current ?? 0);
@@ -405,8 +441,25 @@ export function initConfig() {
           const existing = el.querySelector('.dt-stat-blocks');
           if (existing) existing.remove();
 
+          if (ui.ARGON.isFantasy) this._decorateBars(el);
+
           const dtBlocks = await this.getDTStatBlocks();
           if (dtBlocks.length === 0) return el;
+
+          // Compact style: one small block in line with the other stats
+          if (ui.ARGON.isFantasy) {
+            const block = document.createElement('div');
+            block.classList.add('portrait-stat-block', 'dt-stat-blocks');
+            block.dataset.tooltip = dtBlocks.map(([label, value]) => `${label.text} ${value.text}`).join(' / ');
+            const label = document.createElement('span');
+            label.textContent = game.i18n.localize('enhancedcombathud-daggerheart.hud.portrait.damageThreshold.label');
+            const value = document.createElement('span');
+            value.classList.add('portrait-stat-value');
+            value.textContent = dtBlocks.map((row) => row[1].text).join(' / ');
+            block.append(label, value);
+            el.appendChild(block);
+            return el;
+          }
 
           const container = document.createElement('div');
           container.classList.add('portrait-stat-block', 'dt-stat-blocks');
@@ -1117,10 +1170,23 @@ export function initConfig() {
       }
     }
 
+    // Daggerheart has no initiative, but Argon's compact style offers to roll it until every combatant has one.
+    class DaggerheartPassTurnPanel extends ARGON.PREFAB.PassTurnPanel {
+      // Argon derives the template from the parent class, and there is none for PassTurnPanel
+      get template() {
+        return "modules/enhancedcombathud/templates/partials/ActionPanel.hbs";
+      }
+      async _getButtons() {
+        const buttons = await super._getButtons();
+        for (const button of buttons) Object.defineProperty(button, "needsInitiative", { value: false });
+        return buttons;
+      }
+    }
+
     const enableMacroPanel = game.settings.get(MODULE_ID, "macroPanel");
     const mainPanels = [DaggerheartActionPanel];
     if (enableMacroPanel) mainPanels.push(ARGON.PREFAB.MacroPanel);
-    mainPanels.push(ARGON.PREFAB.PassTurnPanel);
+    mainPanels.push(DaggerheartPassTurnPanel);
 
   CoreHUD.defineTooltip(DaggerheartTooltip);
   CoreHUD.defineSupportedActorTypes(["character", "adversary", "companion"]);
