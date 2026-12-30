@@ -1170,7 +1170,8 @@ export function initConfig() {
       }
     }
 
-    // Daggerheart has no initiative, but Argon's compact style offers to roll it until every combatant has one.
+    // Daggerheart has no turn order, so the button gives up the spotlight instead of passing it down the list.
+    // It has no initiative either, but Argon's compact style offers to roll it until every combatant has one.
     class DaggerheartPassTurnPanel extends ARGON.PREFAB.PassTurnPanel {
       // Argon derives the template from the parent class, and there is none for PassTurnPanel
       get template() {
@@ -1178,7 +1179,18 @@ export function initConfig() {
       }
       async _getButtons() {
         const buttons = await super._getButtons();
-        for (const button of buttons) Object.defineProperty(button, "needsInitiative", { value: false });
+        for (const button of buttons) {
+          Object.defineProperties(button, {
+            needsInitiative: { value: false },
+            label: { value: "enhancedcombathud-daggerheart.hud.endSpotlight" },
+            // Same update as the system's combat tracker makes when it clears the spotlight
+            _onLeftClick: {
+              value: async () => {
+                if (button.isTurn) await game.combat.update({ turn: null, round: game.combat.round + 1 });
+              },
+            },
+          });
+        }
         return buttons;
       }
     }

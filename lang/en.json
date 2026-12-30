@@ -90,6 +90,7 @@
         "use": "Use",
         "passive": "Passive"
       },
+      "endSpotlight": "End Spotlight",
       "traits": {
         "adversary": "Adversary",
         "companion": "Companion",
